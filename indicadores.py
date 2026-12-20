@@ -15,6 +15,13 @@ def obtener_datos(ticker, periodo="5d", intervalo="5m", prepost=False):
         df.columns = df.columns.get_level_values(0)
 
     df = df.copy()
+
+    # Convertimos las fechas/horas a hora de Chile (America/Santiago)
+    if df.index.tz is None:
+        df.index = df.index.tz_localize("UTC").tz_convert("America/Santiago")
+    else:
+        df.index = df.index.tz_convert("America/Santiago")
+
     return df
 
 def calcular_indicadores(df):
