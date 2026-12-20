@@ -129,14 +129,21 @@ def renderizar_dashboard():
 
     st.info(f"**Diagnóstico ({res_sel['senal']}):** {res_sel['explicacion']}")
 
+    # Gráfico de 4 paneles sincronizados: Precio | Volumen | RSI | MACD
     fig = make_subplots(
-        rows=2, cols=1,
+        rows=4, cols=1,
         shared_xaxes=True,
-        vertical_spacing=0.08,
-        row_heights=[0.72, 0.28],
-        subplot_titles=(f"{ticker_sel} ({intervalo}) - Precio, SMA 20/50, VWAP y Niveles 1:4", "RSI (14)")
+        vertical_spacing=0.05,
+        row_heights=[0.48, 0.16, 0.18, 0.18],
+        subplot_titles=(
+            f"{ticker_sel} ({intervalo}) - Precio, SMA 20/50, VWAP y Niveles 1:4",
+            "Volumen (Verde = vela alcista / Roja = vela bajista)",
+            "RSI (14)",
+            "MACD (12, 26, 9)"
+        )
     )
 
+    # Panel 1: Velas + Medias + VWAP + SL/TP
     fig.add_trace(go.Candlestick(
         x=df_sel.index,
         open=df_sel["Open"],
@@ -154,12 +161,33 @@ def renderizar_dashboard():
     fig.add_hline(y=res_sel["stop_loss"], line_dash="dash", line_color="red", annotation_text="Stop Loss", row=1, col=1)
     fig.add_hline(y=res_sel["take_profit"], line_dash="dash", line_color="green", annotation_text="Take Profit 1:4", row=1, col=1)
 
-    fig.add_trace(go.Scatter(x=df_sel.index, y=df_sel["RSI_14"], line=dict(color="teal", width=1.5), name="RSI 14"), row=2, col=1)
-    fig.add_hline(y=70, line_dash="dot", line_color="red", row=2, col=1)
-    fig.add_hline(y=30, line_dash="dot", line_color="green", row=2, col=1)
+    # Panel 2: Volumen coloreado
+    colores_vol = ["#26a69a" if c >= o else "#ef5350" for c, o in zip(df_sel["Close"], df_sel["Open"])]
+    fig.add_trace(go.Bar(
+        x=df_sel.index,
+        y=df_sel["Volume"],
+        marker_color=colores_vol,
+        name="Volumen"
+    ), row=2, col=1)
+
+    # Panel 3: RSI (14)
+    fig.add_trace(go.Scatter(x=df_sel.index, y=df_sel["RSI_14"], line=dict(color="teal", width=1.5), name="RSI 14"), row=3, col=1)
+    fig.add_hline(y=70, line_dash="dot", line_color="red", row=3, col=1)
+    fig.add_hline(y=30, line_dash="dot", line_color="green", row=3, col=1)
+
+    # Panel 4: MACD (12, 26, 9)
+    colores_macd = ["#26a69a" if h >= 0 else "#ef5350" for h in df_sel["MACD_Hist"]]
+    fig.add_trace(go.Bar(
+        x=df_sel.index,
+        y=df_sel["MACD_Hist"],
+        marker_color=colores_macd,
+        name="Histograma"
+    ), row=4, col=1)
+    fig.add_trace(go.Scatter(x=df_sel.index, y=df_sel["MACD"], line=dict(color="blue", width=1.3), name="MACD"), row=4, col=1)
+    fig.add_trace(go.Scatter(x=df_sel.index, y=df_sel["MACD_Signal"], line=dict(color="orange", width=1.3), name="Señal"), row=4, col=1)
 
     fig.update_layout(
-        height=650,
+        height=950,
         xaxis_rangeslider_visible=False,
         template="plotly_white",
         margin=dict(l=20, r=20, t=40, b=20)
