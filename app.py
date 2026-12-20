@@ -15,29 +15,31 @@ st.set_page_config(
 st.title("📈 Monitor y Análisis Técnico de Acciones EE. UU.")
 st.caption("Análisis automatizado • Datos vía yfinance (soporta horario extendido)")
 
+# === LISTAS PREDETERMINADAS (EN EL ORDEN EXACTO) ===
+LISTAS_PREDETERMINADAS = {
+    "Seguimiento IA (Day Trading)": "MRVL, MU, AMD, NVDA, TSLA, SMCI, SPCX, DELL, INTC, MSTR, ORCL, MSFT, META, AAPL, ANT",
+    "Resultados - Lunes": "CRMTQ, AVXL, EBF, RFIL",
+    "Resultados - Martes": "",
+    "Resultados - Miércoles": "",
+    "Resultados - Jueves": "",
+    "Resultados - Viernes": "",
+}
+
 # === BARRA LATERAL (CONFIGURACIÓN) ===
 st.sidebar.header("⚙️ Configuración")
 
 tipo_lista = st.sidebar.selectbox(
     "Lista de seguimiento",
-    options=["Seguimiento IA (Day Trading)", "Resultados (Earnings)"],
+    options=list(LISTAS_PREDETERMINADAS.keys()),
     index=0
 )
 
-if tipo_lista == "Seguimiento IA (Day Trading)":
-    tickers_texto = st.sidebar.text_area(
-        "Acciones IA (separadas por coma)",
-        value="NVDA, TSLA, AMD, MSFT, PLTR, INTC, ORCL, SMCI, MSTR, RKLB, ASTS, NFLX, MRVL, MU, DELL, AAPL, META",
-        height=90,
-        key="tickers_ia"
-    )
-else:
-    tickers_texto = st.sidebar.text_area(
-        "Empresas con resultados (separadas por coma)",
-        value="NVDA, MSFT, ORCL, MU, NFLX",
-        height=90,
-        key="tickers_resultados"
-    )
+tickers_texto = st.sidebar.text_area(
+    f"Acciones ({tipo_lista}) — separadas por coma",
+    value=LISTAS_PREDETERMINADAS[tipo_lista],
+    height=95,
+    key=f"tickers_{tipo_lista}"
+)
 
 tickers = [t.strip().upper() for t in tickers_texto.split(",") if t.strip()]
 
@@ -82,6 +84,10 @@ st.sidebar.caption("Tip: Al activar Pre-Market / After-Market verás los movimie
 
 
 def renderizar_dashboard():
+    if not tickers:
+        st.info(f"La lista **{tipo_lista}** aún no tiene empresas cargadas. Agrégalas en la barra lateral separadas por coma.")
+        return
+
     resultados = []
     dataframes = {}
 
@@ -114,7 +120,7 @@ def renderizar_dashboard():
         st.error("No se pudieron obtener datos para los tickers ingresados.")
         return
 
-    # === TABLA PRINCIPAL ===
+    # === TABLA PRINCIPAL (en el mismo orden de la lista) ===
     st.subheader(f"📊 Resumen General — {tipo_lista} ({relacion_sel})")
 
     tabla = pd.DataFrame([
@@ -140,7 +146,7 @@ def renderizar_dashboard():
     ticker_sel = st.selectbox(
         "Selecciona una acción para ver su gráfico y diagnóstico:",
         [r["ticker"] for r in resultados],
-        key="ticker_seleccionado"
+        key=f"ticker_sel_{tipo_lista}"
     )
     res_sel = next(r for r in resultados if r["ticker"] == ticker_sel)
     df_sel = dataframes[ticker_sel].tail(80)
