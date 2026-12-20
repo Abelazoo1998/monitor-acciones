@@ -4,11 +4,11 @@ from indicadores import TICKERS, obtener_datos, calcular_indicadores
 # === PARÁMETROS CONFIGURABLES ===
 RIESGO_MAX_USD = 25.0       # Máximo que estás dispuesto a perder por operación
 CAPITAL_DISP_USD = 1000.0   # Capital disponible para la operación
-RELACION_RB = 4.0           # Objetivo Riesgo/Beneficio 1:4
+RELACION_RB = 3.0           # Predeterminado 1:3 (configurable desde el dashboard)
 MULTIPLICADOR_ATR = 1.5     # Distancia del Stop Loss en función del ATR(14)
 
-def evaluar_accion(ticker, periodo="5d", intervalo="5m"):
-    df = obtener_datos(ticker, periodo=periodo, intervalo=intervalo)
+def evaluar_accion(ticker, periodo="5d", intervalo="5m", prepost=False):
+    df = obtener_datos(ticker, periodo=periodo, intervalo=intervalo, prepost=prepost)
     if df.empty or len(df) < 50:
         return None
 
@@ -26,7 +26,6 @@ def evaluar_accion(ticker, periodo="5d", intervalo="5m"):
     atr = float(u["ATR_14"])
     vol_rel = float(u["Vol_Relativo"])
 
-    # Resistencia reciente (máximo de las últimas 100 velas disponibles)
     resistencia_reciente = float(df["High"].tail(100).max())
 
     # 1. Evaluación de condiciones técnicas explícitas
@@ -39,7 +38,6 @@ def evaluar_accion(ticker, periodo="5d", intervalo="5m"):
 
     puntos = sum([alcista_vwap, alcista_sma, rsi_sano, macd_alcista, vol_ok])
 
-    # Tendencia general
     if alcista_vwap and alcista_sma:
         tendencia = "Alcista"
     elif (precio < vwap) and (precio < sma20) and (sma20 < sma50):
@@ -47,12 +45,11 @@ def evaluar_accion(ticker, periodo="5d", intervalo="5m"):
     else:
         tendencia = "Lateral / Mixta"
 
-    # 2. Cálculo Stop Loss y Take Profit 1:4
+    # 2. Cálculo Stop Loss y Take Profit según RELACION_RB elegida (1:2, 1:3 o 1:4)
     riesgo_accion = atr * MULTIPLICADOR_ATR
     stop_loss = precio - riesgo_accion
     take_profit = precio + (riesgo_accion * RELACION_RB)
 
-    # Chequeo contra resistencia reciente
     choca_resistencia = take_profit > resistencia_reciente and precio < resistencia_reciente
 
     # 3. Tamaño de posición (acciones completas)
@@ -63,7 +60,7 @@ def evaluar_accion(ticker, periodo="5d", intervalo="5m"):
     riesgo_real = acciones * riesgo_accion
     beneficio_potencial = acciones * (riesgo_accion * RELACION_RB)
 
-    # 4. Clasificación (🟢 / 🟡 / 🔴) y explicación clara
+    # 4. Clasificación (🟢 / 🟡 / 🔴)
     motivos = []
     if alcista_vwap and alcista_sma:
         motivos.append("Tendencia alcista (sobre VWAP, SMA20 y SMA50)")
@@ -114,18 +111,3 @@ def evaluar_accion(ticker, periodo="5d", intervalo="5m"):
         "resistencia": resistencia_reciente,
         "explicacion": " | ".join(motivos),
     }
-
-if __name__ == "__main__":
-    print(f"Evaluando estrategia 1:{int(RELACION_RB)} | Riesgo máx: US${RIESGO_MAX_USD:.2f} | Capital: US${CAPITAL_DISP_USD:.2f}\n")
-
-    for t in TICKERS:
-        res = evaluar_accion(t)
-        if not res:
-            print(f"{t}: Datos insuficientes.")
-            continue
-
-        print(f"=== {res['ticker']} | {res['senal']} | Tendencia: {res['tendencia']} ===")
-        print(f"  Entrada       : US${res['precio']:.2f} | SL: US${res['stop_loss']:.2f} | TP (1:4): US${res['take_profit']:.2f}")
-        print(f"  Resistencia   : US${res['resistencia']:.2f} | Riesgo/acc: US${res['riesgo_accion']:.2f}")
-        print(f"  Posición      : {res['acciones']} acciones (Riesgo: US${res['riesgo_real']:.2f} | Beneficio pot.: US${res['beneficio_potencial']:.2f})")
-        print(f"  Diagnóstico   : {res['explicacion']}\n")
