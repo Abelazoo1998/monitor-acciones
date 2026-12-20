@@ -1,0 +1,153 @@
+import time
+import streamlit as st
+import pandas as pd
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+
+from indicadores import obtener_datos, calcular_indicadores
+import estrategia
+
+# Configuración de la página
+st.set_page_config(
+    page_title="Monitor de Acciones 1:4",
+    page_icon="📈",
+    layout="wide"
+)
+
+st.title("📈 Monitor y Análisis Técnico de Acciones EE. UU.")
+st.caption("Análisis automatizado con estrategia Riesgo/Beneficio 1:4 • Datos vía yfinance")
+
+# === BARRA LATERAL (CONFIGURACIÓN) ===
+st.sidebar.header("⚙️ Configuración")
+
+tickers_texto = st.sidebar.text_input(
+    "Acciones a monitorear (separadas por coma)",
+    value="NVDA, TSLA, AMD, MSFT, PLTR"
+)
+tickers = [t.strip().upper() for t in tickers_texto.split(",") if t.strip()]
+
+intervalo = st.sidebar.selectbox(
+    "Temporalidad de velas",
+    options=["5m", "15m", "30m"],
+    index=0
+)
+
+riesgo_max = st.sidebar.number_input("Riesgo máximo por operación (US$)", min_value=5.0, value=25.0, step=5.0)
+capital_disp = st.sidebar.number_input("Capital disponible (US$)", min_value=100.0, value=1000.0, step=100.0)
+
+# Actualizamos los parámetros configurables del módulo de estrategia
+estrategia.RIESGO_MAX_USD = riesgo_max
+estrategia.CAPITAL_DISP_USD = capital_disp
+
+st.sidebar.markdown("---")
+if st.sidebar.button("🔄 Actualizar datos ahora"):
+    st.rerun()
+
+st.sidebar.caption("Tip: Los datos de yfinance pueden tener un breve retraso o mostrar el último cierre si el mercado está cerrado.")
+
+# === EVALUACIÓN DE TODAS LAS ACCIONES ===
+resultados = []
+dataframes = {}
+
+with st.spinner("Descargando datos y calculando indicadores..."):
+    for t in tickers:
+        periodo = "5d" if intervalo == "5m" else "15d"
+        df = obtener_datos(t, periodo=periodo, intervalo=intervalo)
+        if df.empty or len(df) < 50:
+            continue
+
+        df_ind = calcular_indicadores(df)
+        dataframes[t] = df_ind
+
+        # Variación respecto a la vela de inicio del periodo
+        precio_actual = float(df_ind["Close"].iloc[-1])
+        precio_ref = float(df_ind["Close"].iloc[0])
+        var_pct = ((precio_actual - precio_ref) / precio_ref) * 100
+
+        res = estrategia.evaluar_accion(t, periodo=periodo, intervalo=intervalo)
+        if res:
+            res["var_pct"] = var_pct
+            resultados.append(res)
+
+if not resultados:
+    st.error("No se pudieron obtener datos para los tickers ingresados.")
+    st.stop()
+
+# === TABLA PRINCIPAL ===
+st.subheader("📊 Resumen General")
+
+tabla = pd.DataFrame([
+    {
+        "Acción": r["ticker"],
+        "Precio": f"US${r['precio']:.2f}",
+        "Variación (periodo)": f"{r['var_pct']:+.2f}%",
+        "Tendencia": r["tendencia"],
+        "Riesgo/Beneficio": f"1:{int(estrategia.RELACION_RB)}",
+        "Señal": r["senal"],
+        "Último dato": r["fecha_hora"],
+    }
+    for r in resultados
+])
+
+st.dataframe(tabla, width="stretch", hide_index=True)
+
+st.markdown("---")
+
+# === VISTA INDIVIDUAL CON GRÁFICO ===
+st.subheader("🔍 Análisis Detallado por Acción")
+
+ticker_sel = st.selectbox("Selecciona una acción para ver su gráfico y diagnóstico:", [r["ticker"] for r in resultados])
+res_sel = next(r for r in resultados if r["ticker"] == ticker_sel)
+df_sel = dataframes[ticker_sel].tail(80)  # Últimas 80 velas para mejor lectura
+
+col1, col2, col3, col4, col5 = st.columns(5)
+col1.metric("Entrada sugerida", f"US${res_sel['precio']:.2f}")
+col2.metric("Stop Loss", f"US${res_sel['stop_loss']:.2f}", f"-US${res_sel['riesgo_accion']:.2f}/acc", delta_color="inverse")
+col3.metric("Take Profit (1:4)", f"US${res_sel['take_profit']:.2f}", f"+US${res_sel['riesgo_accion']*estrategia.RELACION_RB:.2f}/acc")
+col4.metric("Posición sugerida", f"{res_sel['acciones']} acciones", f"Riesgo: US${res_sel['riesgo_real']:.2f}")
+col5.metric("Beneficio potencial", f"US${res_sel['beneficio_potencial']:.2f}", res_sel["senal"].split(" ")[0])
+
+st.info(f"**Diagnóstico ({res_sel['senal']}):** {res_sel['explicacion']}")
+
+# Gráfico interactivo Plotly: Velas + Medias + VWAP + SL/TP arriba | RSI abajo
+fig = make_subplots(
+    rows=2, cols=1,
+    shared_xaxes=True,
+    vertical_spacing=0.08,
+    row_heights=[0.72, 0.28],
+    subplot_titles=(f"{ticker_sel} ({intervalo}) - Precio, SMA 20/50, VWAP y Niveles 1:4", "RSI (14)")
+)
+
+# Velas japonesas
+fig.add_trace(go.Candlestick(
+    x=df_sel.index,
+    open=df_sel["Open"],
+    high=df_sel["High"],
+    low=df_sel["Low"],
+    close=df_sel["Close"],
+    name="Precio"
+), row=1, col=1)
+
+# Indicadores sobre precio
+fig.add_trace(go.Scatter(x=df_sel.index, y=df_sel["SMA_20"], line=dict(color="orange", width=1.3), name="SMA 20"), row=1, col=1)
+fig.add_trace(go.Scatter(x=df_sel.index, y=df_sel["SMA_50"], line=dict(color="blue", width=1.3), name="SMA 50"), row=1, col=1)
+fig.add_trace(go.Scatter(x=df_sel.index, y=df_sel["VWAP"], line=dict(color="purple", width=1.3, dash="dot"), name="VWAP"), row=1, col=1)
+
+# Líneas horizontales de Entrada, SL y TP
+fig.add_hline(y=res_sel["precio"], line_dash="dash", line_color="gray", annotation_text="Entrada", row=1, col=1)
+fig.add_hline(y=res_sel["stop_loss"], line_dash="dash", line_color="red", annotation_text="Stop Loss", row=1, col=1)
+fig.add_hline(y=res_sel["take_profit"], line_dash="dash", line_color="green", annotation_text="Take Profit 1:4", row=1, col=1)
+
+# RSI en panel inferior
+fig.add_trace(go.Scatter(x=df_sel.index, y=df_sel["RSI_14"], line=dict(color="teal", width=1.5), name="RSI 14"), row=2, col=1)
+fig.add_hline(y=70, line_dash="dot", line_color="red", row=2, col=1)
+fig.add_hline(y=30, line_dash="dot", line_color="green", row=2, col=1)
+
+fig.update_layout(
+    height=650,
+    xaxis_rangeslider_visible=False,
+    template="plotly_white",
+    margin=dict(l=20, r=20, t=40, b=20)
+)
+
+st.plotly_chart(fig, width="stretch")
