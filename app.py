@@ -6,23 +6,39 @@ from plotly.subplots import make_subplots
 from indicadores import obtener_datos, calcular_indicadores
 import estrategia
 
-# Configuración de la página
 st.set_page_config(
-    page_title="Monitor de Acciones 1:4",
+    page_title="Monitor de Acciones",
     page_icon="📈",
     layout="wide"
 )
 
 st.title("📈 Monitor y Análisis Técnico de Acciones EE. UU.")
-st.caption("Análisis automatizado con estrategia Riesgo/Beneficio 1:4 • Datos vía yfinance")
+st.caption("Análisis automatizado • Datos vía yfinance (soporta horario extendido)")
 
 # === BARRA LATERAL (CONFIGURACIÓN) ===
 st.sidebar.header("⚙️ Configuración")
 
-tickers_texto = st.sidebar.text_input(
-    "Acciones a monitorear (separadas por coma)",
-    value="NVDA, TSLA, AMD, MSFT, PLTR"
+tipo_lista = st.sidebar.selectbox(
+    "Lista de seguimiento",
+    options=["Seguimiento IA (Day Trading)", "Resultados (Earnings)"],
+    index=0
 )
+
+if tipo_lista == "Seguimiento IA (Day Trading)":
+    tickers_texto = st.sidebar.text_area(
+        "Acciones IA (separadas por coma)",
+        value="NVDA, TSLA, AMD, MSFT, PLTR, INTC, ORCL, SMCI, MSTR, RKLB, ASTS, NFLX, MRVL, MU, DELL, AAPL, META",
+        height=90,
+        key="tickers_ia"
+    )
+else:
+    tickers_texto = st.sidebar.text_area(
+        "Empresas con resultados (separadas por coma)",
+        value="NVDA, MSFT, ORCL, MU, NFLX",
+        height=90,
+        key="tickers_resultados"
+    )
+
 tickers = [t.strip().upper() for t in tickers_texto.split(",") if t.strip()]
 
 intervalo = st.sidebar.selectbox(
@@ -31,10 +47,19 @@ intervalo = st.sidebar.selectbox(
     index=1
 )
 
+relacion_opciones = {"1:2": 2.0, "1:3": 3.0, "1:4": 4.0}
+relacion_sel = st.sidebar.selectbox(
+    "Relación Riesgo/Beneficio",
+    options=["1:2", "1:3", "1:4"],
+    index=1  # Predeterminado: 1:3
+)
+estrategia.RELACION_RB = relacion_opciones[relacion_sel]
+
+incluir_prepost = st.sidebar.toggle("Incluir Pre-Market / After-Market", value=True)
+
 riesgo_max = st.sidebar.number_input("Riesgo máximo por operación (US$)", min_value=5.0, value=25.0, step=5.0)
 capital_disp = st.sidebar.number_input("Capital disponible (US$)", min_value=100.0, value=1000.0, step=100.0)
 
-# Actualizamos los parámetros configurables del módulo de estrategia
 estrategia.RIESGO_MAX_USD = riesgo_max
 estrategia.CAPITAL_DISP_USD = capital_disp
 
@@ -53,7 +78,7 @@ run_every_sec = freq_min * 60 if auto_refresh else None
 if st.sidebar.button("🔄 Actualizar datos ahora"):
     st.rerun()
 
-st.sidebar.caption("Tip: Los datos de yfinance pueden tener un breve retraso o mostrar el último cierre si el mercado está cerrado.")
+st.sidebar.caption("Tip: Al activar Pre-Market / After-Market verás los movimientos fuera del horario regular cuando una empresa reporte resultados.")
 
 
 def renderizar_dashboard():
@@ -69,7 +94,7 @@ def renderizar_dashboard():
             else:
                 periodo = "15d"
 
-            df = obtener_datos(t, periodo=periodo, intervalo=intervalo)
+            df = obtener_datos(t, periodo=periodo, intervalo=intervalo, prepost=incluir_prepost)
             if df.empty or len(df) < 50:
                 continue
 
@@ -80,7 +105,7 @@ def renderizar_dashboard():
             precio_ref = float(df_ind["Close"].iloc[0])
             var_pct = ((precio_actual - precio_ref) / precio_ref) * 100
 
-            res = estrategia.evaluar_accion(t, periodo=periodo, intervalo=intervalo)
+            res = estrategia.evaluar_accion(t, periodo=periodo, intervalo=intervalo, prepost=incluir_prepost)
             if res:
                 res["var_pct"] = var_pct
                 resultados.append(res)
@@ -90,7 +115,7 @@ def renderizar_dashboard():
         return
 
     # === TABLA PRINCIPAL ===
-    st.subheader("📊 Resumen General")
+    st.subheader(f"📊 Resumen General — {tipo_lista} ({relacion_sel})")
 
     tabla = pd.DataFrame([
         {
@@ -98,7 +123,7 @@ def renderizar_dashboard():
             "Precio": f"US${r['precio']:.2f}",
             "Variación (periodo)": f"{r['var_pct']:+.2f}%",
             "Tendencia": r["tendencia"],
-            "Riesgo/Beneficio": f"1:{int(estrategia.RELACION_RB)}",
+            "Riesgo/Beneficio": relacion_sel,
             "Señal": r["senal"],
             "Último dato": r["fecha_hora"],
         }
@@ -123,7 +148,7 @@ def renderizar_dashboard():
     col1, col2, col3, col4, col5 = st.columns(5)
     col1.metric("Entrada sugerida", f"US${res_sel['precio']:.2f}")
     col2.metric("Stop Loss", f"US${res_sel['stop_loss']:.2f}", f"-US${res_sel['riesgo_accion']:.2f}/acc", delta_color="inverse")
-    col3.metric("Take Profit (1:4)", f"US${res_sel['take_profit']:.2f}", f"+US${res_sel['riesgo_accion']*estrategia.RELACION_RB:.2f}/acc")
+    col3.metric(f"Take Profit ({relacion_sel})", f"US${res_sel['take_profit']:.2f}", f"+US${res_sel['riesgo_accion']*estrategia.RELACION_RB:.2f}/acc")
     col4.metric("Posición sugerida", f"{res_sel['acciones']} acciones", f"Riesgo: US${res_sel['riesgo_real']:.2f}")
     col5.metric("Beneficio potencial", f"US${res_sel['beneficio_potencial']:.2f}", res_sel["senal"].split(" ")[0])
 
@@ -136,14 +161,13 @@ def renderizar_dashboard():
         vertical_spacing=0.05,
         row_heights=[0.48, 0.16, 0.18, 0.18],
         subplot_titles=(
-            f"{ticker_sel} ({intervalo}) - Precio, SMA 20/50, VWAP y Niveles 1:4",
+            f"{ticker_sel} ({intervalo}) - Precio, SMA 20/50, VWAP y Niveles {relacion_sel}",
             "Volumen (Verde = vela alcista / Roja = vela bajista)",
             "RSI (14)",
             "MACD (12, 26, 9)"
         )
     )
 
-    # Panel 1: Velas + Medias + VWAP + SL/TP
     fig.add_trace(go.Candlestick(
         x=df_sel.index,
         open=df_sel["Open"],
@@ -159,9 +183,8 @@ def renderizar_dashboard():
 
     fig.add_hline(y=res_sel["precio"], line_dash="dash", line_color="gray", annotation_text="Entrada", row=1, col=1)
     fig.add_hline(y=res_sel["stop_loss"], line_dash="dash", line_color="red", annotation_text="Stop Loss", row=1, col=1)
-    fig.add_hline(y=res_sel["take_profit"], line_dash="dash", line_color="green", annotation_text="Take Profit 1:4", row=1, col=1)
+    fig.add_hline(y=res_sel["take_profit"], line_dash="dash", line_color="green", annotation_text=f"Take Profit {relacion_sel}", row=1, col=1)
 
-    # Panel 2: Volumen coloreado
     colores_vol = ["#26a69a" if c >= o else "#ef5350" for c, o in zip(df_sel["Close"], df_sel["Open"])]
     fig.add_trace(go.Bar(
         x=df_sel.index,
@@ -170,12 +193,10 @@ def renderizar_dashboard():
         name="Volumen"
     ), row=2, col=1)
 
-    # Panel 3: RSI (14)
     fig.add_trace(go.Scatter(x=df_sel.index, y=df_sel["RSI_14"], line=dict(color="teal", width=1.5), name="RSI 14"), row=3, col=1)
     fig.add_hline(y=70, line_dash="dot", line_color="red", row=3, col=1)
     fig.add_hline(y=30, line_dash="dot", line_color="green", row=3, col=1)
 
-    # Panel 4: MACD (12, 26, 9)
     colores_macd = ["#26a69a" if h >= 0 else "#ef5350" for h in df_sel["MACD_Hist"]]
     fig.add_trace(go.Bar(
         x=df_sel.index,
@@ -196,7 +217,6 @@ def renderizar_dashboard():
     st.plotly_chart(fig, width="stretch")
 
 
-# Ejecuta el panel con auto-refresco opcional
 if auto_refresh:
     st.caption(f"🟢 Auto-actualización activa: cada {freq_min} min.")
     st.fragment(run_every=run_every_sec)(renderizar_dashboard)()
