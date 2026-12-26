@@ -136,9 +136,50 @@ def sincronizar_correos(limite=50):
         ids_existentes = set()
 
     nuevas_ops = []
-    
-    
-    
+
     with imaplib.IMAP4_SSL("imap.gmail.com") as mail:
         mail.login(GMAIL_USER, GMAIL_APP_PASSWORD)
         mail.select("INBOX")
+
+        # Busca correos reenviados o redirigidos desde Racional
+        status, data = mail.search(None, '(OR SUBJECT "Invertiste en" SUBJECT "Vendiste")')
+        if status != "OK" or not data[0]:
+            return df_existente
+
+        ids = data[0].split()[-limite:]
+
+        for mail_id in ids:
+            _, msg_data = mail.fetch(mail_id, "(RFC822)")
+            msg = email.message_from_bytes(msg_data[0][1])
+
+            message_id = msg.get("Message-ID", str(mail_id.decode()))
+            if message_id in ids_existentes:
+                continue
+
+            asunto = _decodificar_texto(msg.get("Subject", ""))
+            fecha_raw = msg.get("Date")
+            try:
+                fecha_dt = parsedate_to_datetime(fecha_raw) if fecha_raw else None
+            except Exception:
+                fecha_dt = None
+
+            cuerpo = _extraer_cuerpo(msg)
+            op = _parsear_operacion(asunto, cuerpo, fecha_dt, message_id)
+            if op:
+                nuevas_ops.append(op)
+                ids_existentes.add(message_id)
+
+    if nuevas_ops:
+        df_nuevas = pd.DataFrame(nuevas_ops)
+        df_total = pd.concat([df_existente, df_nuevas], ignore_index=True)
+        df_total = df_total.sort_values("fecha", ascending=False).reset_index(drop=True)
+        df_total.to_csv(CSV_PATH, index=False)
+        return df_total
+
+    return df_existente
+
+
+if __name__ == "__main__":
+    df = sincronizar_correos()
+    print(f"Sincronización lista. Total de operaciones guardadas: {len(df)}")
+    print(df.head())
