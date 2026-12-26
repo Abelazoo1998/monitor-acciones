@@ -49,6 +49,12 @@ intervalo = st.sidebar.selectbox(
     index=1
 )
 
+base_variacion = st.sidebar.selectbox(
+    "Base de variación (%)",
+    options=["Cierre anterior", "5 días (periodo)"],
+    index=0  # Predeterminado: Cierre anterior
+)
+
 relacion_opciones = {"1:2": 2.0, "1:3": 3.0, "1:4": 4.0}
 relacion_sel = st.sidebar.selectbox(
     "Relación Riesgo/Beneficio",
@@ -108,7 +114,18 @@ def renderizar_dashboard():
             dataframes[t] = df_ind
 
             precio_actual = float(df_ind["Close"].iloc[-1])
-            precio_ref = float(df_ind["Close"].iloc[0])
+
+            if base_variacion == "Cierre anterior":
+                ultima_fecha = df_ind.index[-1].date()
+                df_prev = df_ind[df_ind.index.date < ultima_fecha]
+                if not df_prev.empty:
+                    precio_ref = float(df_prev["Close"].iloc[-1])
+                else:
+                    precio_ref = float(df_ind["Close"].iloc[0])
+            else:
+                # 5 días (periodo): primer cierre del bloque descargado
+                precio_ref = float(df_ind["Close"].iloc[0])
+
             var_pct = ((precio_actual - precio_ref) / precio_ref) * 100
 
             res = estrategia.evaluar_accion(t, periodo=periodo, intervalo=intervalo, prepost=incluir_prepost)
@@ -123,11 +140,13 @@ def renderizar_dashboard():
     # === TABLA PRINCIPAL (en el mismo orden de la lista) ===
     st.subheader(f"📊 Resumen General — {tipo_lista} ({relacion_sel})")
 
+    col_var_nombre = "Var. (Cierre ant.)" if base_variacion == "Cierre anterior" else f"Var. ({periodo})"
+
     tabla = pd.DataFrame([
         {
             "Acción": r["ticker"],
             "Precio": f"US${r['precio']:.2f}",
-            "Variación (periodo)": f"{r['var_pct']:+.2f}%",
+            col_var_nombre: f"{r['var_pct']:+.2f}%",
             "Tendencia": r["tendencia"],
             "Riesgo/Beneficio": relacion_sel,
             "Señal": r["senal"],
