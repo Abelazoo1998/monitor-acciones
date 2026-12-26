@@ -136,5 +136,9 @@ def sincronizar_correos(limite=50):
         ids_existentes = set()
 
     nuevas_ops = []
-
-  with imaplib.IMAP4_SSL("imap.gmail.com") as mail:
+    
+    
+    
+    with imaplib.IMAP4_SSL("imap.gmail.com") as mail:
+        mail.login(GMAIL_USER, GMAIL_APP_PASSWORD)
+        mail.select("INBOX")
