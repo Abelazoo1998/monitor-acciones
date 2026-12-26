@@ -137,4 +137,4 @@ def sincronizar_correos(limite=50):
 
     nuevas_ops = []
 
-    with imaplib.IMAP4_SSL("imap.gmail.com
+  with imaplib.IMAP4_SSL("imap.gmail.com") as mail:
