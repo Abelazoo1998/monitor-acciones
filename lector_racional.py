@@ -81,7 +81,6 @@ def _extraer_cuerpo(msg):
 
 
 def _parsear_operacion(asunto, cuerpo, fecha_dt, message_id):
-    # Detectar tipo de operación según tus capturas de Racional
     if "Invertiste en" in asunto or "orden de compra" in cuerpo.lower():
         tipo = "COMPRA"
     elif "Vendiste" in asunto or "orden de venta" in cuerpo.lower():
@@ -89,13 +88,11 @@ def _parsear_operacion(asunto, cuerpo, fecha_dt, message_id):
     else:
         return None
 
-    # Ticker entre paréntesis: ej. (ANT)
     match_ticker = re.search(r"\(([A-Z0-9.\-]+)\)", asunto) or re.search(r"\(([A-Z0-9.\-]+)\)", cuerpo)
     if not match_ticker:
         return None
     ticker = match_ticker.group(1)
 
-    # Extraer valores numéricos del cuerpo
     match_acciones = re.search(r"Acciones\s+(?:compradas|vendidas)\s*[:\n\s]*([\d.,]+)", cuerpo, re.I)
     match_precio = re.search(r"Precio\s+promedio\s*[:\n\s]*US\$\s*([\d.,]+)", cuerpo, re.I)
     match_monto = re.search(r"Monto\s+(?:comprado|vendido)\s*[:\n\s]*US\$\s*([\d.,]+)", cuerpo, re.I)
@@ -137,4 +134,48 @@ def sincronizar_correos(limite=50):
 
     nuevas_ops = []
 
-    with imaplib.IMAP4_SSL("imap.gmail.com
+    with imaplib.IMAP4_SSL("imap.gmail.com") as mail:
+        mail.login(GMAIL_USER, GMAIL_APP_PASSWORD)
+        mail.select("INBOX")
+
+        status, data = mail.search(None, '(OR SUBJECT "Invertiste en" SUBJECT "Vendiste")')
+        if status != "OK" or not data[0]:
+            return df_existente
+
+        ids = data[0].split()[-limite:]
+
+        for mail_id in ids:
+            _, msg_data = mail.fetch(mail_id, "(RFC822)")
+            msg = email.message_from_bytes(msg_data[0][1])
+
+            message_id = msg.get("Message-ID", str(mail_id.decode()))
+            if message_id in ids_existentes:
+                continue
+
+            asunto = _decodificar_texto(msg.get("Subject", ""))
+            fecha_raw = msg.get("Date")
+            try:
+                fecha_dt = parsedate_to_datetime(fecha_raw) if fecha_raw else None
+            except Exception:
+                fecha_dt = None
+
+            cuerpo = _extraer_cuerpo(msg)
+            op = _parsear_operacion(asunto, cuerpo, fecha_dt, message_id)
+            if op:
+                nuevas_ops.append(op)
+                ids_existentes.add(message_id)
+
+    if nuevas_ops:
+        df_nuevas = pd.DataFrame(nuevas_ops)
+        df_total = pd.concat([df_existente, df_nuevas], ignore_index=True)
+        df_total = df_total.sort_values("fecha", ascending=False).reset_index(drop=True)
+        df_total.to_csv(CSV_PATH, index=False)
+        return df_total
+
+    return df_existente
+
+
+if __name__ == "__main__":
+    df = sincronizar_correos()
+    print(f"Sincronización lista. Total de operaciones guardadas: {len(df)}")
+    print(df.head())
