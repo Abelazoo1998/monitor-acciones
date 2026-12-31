@@ -18,6 +18,7 @@ st.caption("Análisis automatizado • Datos vía yfinance (soporta horario exte
 # === LISTAS PREDETERMINADAS (EN EL ORDEN EXACTO) ===
 LISTAS_PREDETERMINADAS = {
     "Seguimiento IA (Day Trading)": "MRVL, MU, AMD, NVDA, TSLA, SMCI, SPCX, DELL, INTC, MSTR, ORCL, MSFT, META, AAPL, ANT",
+    "Cyber": "PANW, FTNT, CRWD, OKTA",
     "Resultados - Lunes": "CRMTQ, AVXL, EBF, RFIL",
     "Resultados - Martes": "",
     "Resultados - Miércoles": "",
