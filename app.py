@@ -1,9 +1,15 @@
+import os
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from datetime import datetime, time
+from zoneinfo import ZoneInfo
+
 import streamlit as st
+import streamlit.components.v1 as components
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
-from datetime import datetime, time
-from zoneinfo import ZoneInfo
 
 from indicadores import obtener_datos, calcular_indicadores
 import estrategia
@@ -27,6 +33,120 @@ LISTAS_PREDETERMINADAS = {
     "Resultados - Jueves": "",
     "Resultados - Viernes": "",
 }
+
+# Memoria para no repetir alertas en cada ciclo de actualización
+if "alertas_activas" not in st.session_state:
+    st.session_state["alertas_activas"] = set()
+
+
+def obtener_credenciales_gmail():
+    """Obtiene credenciales de Gmail desde Streamlit Secrets o variables de entorno."""
+    user = None
+    password = None
+    destino = None
+
+    try:
+        user = st.secrets.get("GMAIL_USER")
+        password = st.secrets.get("GMAIL_APP_PASSWORD")
+        destino = st.secrets.get("ALERT_EMAIL") or user
+    except Exception:
+        pass
+
+    if not user:
+        user = os.getenv("GMAIL_USER")
+    if not password:
+        password = os.getenv("GMAIL_APP_PASSWORD")
+    if not destino:
+        destino = os.getenv("ALERT_EMAIL") or user
+
+    return user, password, destino
+
+
+def enviar_alerta_gmail(nuevas_senales, relacion_sel, intervalo):
+    """Envía un correo con las nuevas señales favorables detectadas."""
+    user, password, destino = obtener_credenciales_gmail()
+    if not user or not password:
+        return False, "Faltan GMAIL_USER o GMAIL_APP_PASSWORD en Secrets."
+
+    try:
+        asunto = f"🟢 Alerta Trading ({len(nuevas_senales)}): {', '.join([r['ticker'] for r in nuevas_senales])}"
+        filas = []
+        for r in nuevas_senales:
+            filas.append(
+                f"• {r['ticker']} | Precio: US${r['precio']:.2f} | "
+                f"Var: {r['var_pct']:+.2f}% | Tendencia: {r['tendencia']} | "
+                f"SL: US${r['stop_loss']:.2f} | TP ({relacion_sel}): US${r['take_profit']:.2f} | "
+                f"Posición: {r['acciones']} acc ({r['fecha_hora']})"
+            )
+
+        cuerpo = (
+            f"Se detectaron nuevas señales favorables ({intervalo} | R/B {relacion_sel}):\n\n"
+            + "\n".join(filas)
+            + "\n\n--\nMonitor y Análisis Técnico de Acciones EE. UU."
+        )
+
+        msg = MIMEMultipart()
+        msg["From"] = user
+        msg["To"] = destino
+        msg["Subject"] = asunto
+        msg.attach(MIMEText(cuerpo, "plain", "utf-8"))
+
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
+            server.login(user, password)
+            server.sendmail(user, destino, msg.as_string())
+
+        return True, f"Correo enviado a {destino}"
+    except Exception as e:
+        return False, f"Error al enviar correo: {e}"
+
+
+def reproducir_sonido_alerta():
+    """Reproduce un beep corto y limpio usando Web Audio API del navegador."""
+    components.html(
+        """
+        <script>
+        try {
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(880, ctx.currentTime);
+            gain.gain.setValueAtTime(0.12, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.35);
+        } catch (e) {}
+        </script>
+        """,
+        height=0,
+    )
+
+
+def prioridad_tendencia(texto):
+    t = str(texto).lower()
+    if "alcista" in t:
+        return 0
+    if "lateral" in t or "mixta" in t:
+        return 1
+    if "bajista" in t:
+        return 2
+    return 3
+
+
+def es_senal_favorable(texto_senal):
+    return "🟢" in str(texto_senal)
+
+
+def colorear_variacion(val):
+    if isinstance(val, str):
+        if val.startswith("+"):
+            return "color: #16a34a; font-weight: bold;"  # Verde
+        elif val.startswith("-"):
+            return "color: #dc2626; font-weight: bold;"  # Rojo
+    return ""
+
 
 # === BARRA LATERAL (CONFIGURACIÓN) ===
 st.sidebar.header("⚙️ Configuración")
@@ -55,20 +175,20 @@ intervalo = st.sidebar.selectbox(
 base_variacion = st.sidebar.selectbox(
     "Base de variación (%)",
     options=["Cierre anterior", "5 días (periodo)"],
-    index=0  # Predeterminado: Cierre anterior
+    index=0
 )
 
 relacion_opciones = {"1:2": 2.0, "1:3": 3.0, "1:4": 4.0}
 relacion_sel = st.sidebar.selectbox(
     "Relación Riesgo/Beneficio",
     options=["1:2", "1:3", "1:4"],
-    index=1  # Predeterminado: 1:3
+    index=1
 )
 estrategia.RELACION_RB = relacion_opciones[relacion_sel]
 
 # Pre-Market / After-Market automático según horario de Chile (11:30 a 18:00 CLT)
 ahora_chile = datetime.now(ZoneInfo("America/Santiago"))
-es_dia_habil = ahora_chile.weekday() < 5  # 0=Lun ... 4=Vie
+es_dia_habil = ahora_chile.weekday() < 5
 en_horario_regular = es_dia_habil and (time(11, 30) <= ahora_chile.time() < time(18, 0))
 default_prepost = not en_horario_regular
 
@@ -99,16 +219,12 @@ run_every_sec = freq_min * 60 if auto_refresh else None
 if st.sidebar.button("🔄 Actualizar datos ahora"):
     st.rerun()
 
-st.sidebar.caption("Tip: Al activar Pre-Market / After-Market verás los movimientos fuera del horario regular cuando una empresa reporte resultados.")
+st.sidebar.markdown("---")
+st.sidebar.subheader("🔔 Alertas (Entrada Favorable 🟢)")
+alerta_pantalla = st.sidebar.toggle("Aviso en pantalla + sonido (Opción A)", value=True)
+alerta_correo = st.sidebar.toggle("Notificación por Gmail (Opción B)", value=True)
 
-
-def colorear_variacion(val):
-    if isinstance(val, str):
-        if val.startswith("+"):
-            return "color: #16a34a; font-weight: bold;"  # Verde
-        elif val.startswith("-"):
-            return "color: #dc2626; font-weight: bold;"  # Rojo
-    return ""
+st.sidebar.caption("Tip: El orden de la tabla se actualiza automáticamente (Alcista → Lateral/Mixta → Bajista) en cada ciclo.")
 
 
 def renderizar_dashboard():
@@ -149,7 +265,6 @@ def renderizar_dashboard():
                 else:
                     precio_ref = float(df_ind["Close"].iloc[0])
             else:
-                # 5 días (periodo): primer cierre del bloque descargado
                 precio_ref = float(df_ind["Close"].iloc[0])
 
             var_pct = ((precio_actual - precio_ref) / precio_ref) * 100
@@ -163,7 +278,40 @@ def renderizar_dashboard():
         st.error("No se pudieron obtener datos para los tickers ingresados.")
         return
 
-    # === TABLA PRINCIPAL (en el mismo orden de la lista) ===
+    # === ORDENAMIENTO AUTOMÁTICO: Alcista → Lateral/Mixta → Bajista ===
+    # Desempate: primero señal favorable (🟢), luego mayor variación (%)
+    resultados.sort(
+        key=lambda r: (
+            prioridad_tendencia(r["tendencia"]),
+            0 if es_senal_favorable(r["senal"]) else 1,
+            -r["var_pct"],
+        )
+    )
+
+    # === GESTIÓN DE ALERTAS (SOLO PARA NUEVAS SEÑALES 🟢) ===
+    favorables_actuales = [r for r in resultados if es_senal_favorable(r["senal"])]
+    tickers_favorables_actuales = {r["ticker"] for r in favorables_actuales}
+
+    nuevas_tickers = tickers_favorables_actuales - st.session_state["alertas_activas"]
+    nuevas_senales = [r for r in favorables_actuales if r["ticker"] in nuevas_tickers]
+
+    # Actualizar memoria para no repetir alertas mientras sigan en 🟢
+    st.session_state["alertas_activas"] = tickers_favorables_actuales
+
+    if nuevas_senales:
+        lista_str = ", ".join([f"{r['ticker']} (US${r['precio']:.2f})" for r in nuevas_senales])
+        if alerta_pantalla:
+            st.toast(f"🟢 Nueva entrada favorable: {lista_str}", icon="🚨")
+            st.success(f"🚨 **Nueva entrada favorable detectada:** {lista_str}")
+            reproducir_sonido_alerta()
+        if alerta_correo:
+            ok, msg_correo = enviar_alerta_gmail(nuevas_senales, relacion_sel, intervalo)
+            if ok:
+                st.toast(f"📧 {msg_correo}", icon="✅")
+            else:
+                st.warning(f"Alerta por correo no enviada: {msg_correo}")
+
+    # === TABLA PRINCIPAL ===
     st.subheader(f"📊 Resumen General — {tipo_lista} ({relacion_sel})")
 
     col_var_nombre = "Var. (Cierre ant.)" if base_variacion == "Cierre anterior" else f"Var. ({periodo})"
