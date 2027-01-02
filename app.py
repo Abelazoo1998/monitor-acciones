@@ -2,6 +2,8 @@ import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
+from datetime import datetime, time
+from zoneinfo import ZoneInfo
 
 from indicadores import obtener_datos, calcular_indicadores
 import estrategia
@@ -18,7 +20,6 @@ st.caption("Análisis automatizado • Datos vía yfinance (soporta horario exte
 # === LISTAS PREDETERMINADAS (EN EL ORDEN EXACTO) ===
 LISTAS_PREDETERMINADAS = {
     "Seguimiento IA (Day Trading)": "MRVL, MU, AMD, NVDA, TSLA, SMCI, SPCX, DELL, INTC, MSTR, ORCL, MSFT, META, AAPL, ANT",
-    "Cyber": "PANW, FTNT, CRWD, OKTA",
     "Resultados - Lunes": "CRMTQ, AVXL, EBF, RFIL",
     "Resultados - Martes": "",
     "Resultados - Miércoles": "",
@@ -46,7 +47,7 @@ tickers = [t.strip().upper() for t in tickers_texto.split(",") if t.strip()]
 
 intervalo = st.sidebar.selectbox(
     "Temporalidad de velas",
-    options=["1m", "5m", "15m", "30m"],
+    options=["1m", "5m", "15m", "30m", "1h", "1d"],
     index=1
 )
 
@@ -64,7 +65,17 @@ relacion_sel = st.sidebar.selectbox(
 )
 estrategia.RELACION_RB = relacion_opciones[relacion_sel]
 
-incluir_prepost = st.sidebar.toggle("Incluir Pre-Market / After-Market", value=True)
+# Pre-Market / After-Market automático según horario de Chile (11:30 a 18:00 CLT)
+ahora_chile = datetime.now(ZoneInfo("America/Santiago"))
+es_dia_habil = ahora_chile.weekday() < 5  # 0=Lun ... 4=Vie
+en_horario_regular = es_dia_habil and (time(11, 30) <= ahora_chile.time() < time(18, 0))
+default_prepost = not en_horario_regular
+
+incluir_prepost = st.sidebar.toggle(
+    "Incluir Pre-Market / After-Market",
+    value=default_prepost,
+    help=f"Automático según hora de Chile ({ahora_chile.strftime('%H:%M')} CLT). Puedes cambiarlo manualmente."
+)
 
 riesgo_max = st.sidebar.number_input("Riesgo máximo por operación (US$)", min_value=5.0, value=25.0, step=5.0)
 capital_disp = st.sidebar.number_input("Capital disponible (US$)", min_value=100.0, value=1000.0, step=100.0)
@@ -90,6 +101,15 @@ if st.sidebar.button("🔄 Actualizar datos ahora"):
 st.sidebar.caption("Tip: Al activar Pre-Market / After-Market verás los movimientos fuera del horario regular cuando una empresa reporte resultados.")
 
 
+def colorear_variacion(val):
+    if isinstance(val, str):
+        if val.startswith("+"):
+            return "color: #16a34a; font-weight: bold;"  # Verde
+        elif val.startswith("-"):
+            return "color: #dc2626; font-weight: bold;"  # Rojo
+    return ""
+
+
 def renderizar_dashboard():
     if not tickers:
         st.info(f"La lista **{tipo_lista}** aún no tiene empresas cargadas. Agrégalas en la barra lateral separadas por coma.")
@@ -104,8 +124,12 @@ def renderizar_dashboard():
                 periodo = "2d"
             elif intervalo == "5m":
                 periodo = "5d"
-            else:
+            elif intervalo in ["15m", "30m"]:
                 periodo = "15d"
+            elif intervalo == "1h":
+                periodo = "60d"
+            else:
+                periodo = "1y"
 
             df = obtener_datos(t, periodo=periodo, intervalo=intervalo, prepost=incluir_prepost)
             if df.empty or len(df) < 50:
@@ -146,17 +170,18 @@ def renderizar_dashboard():
     tabla = pd.DataFrame([
         {
             "Acción": r["ticker"],
-            "Precio": f"US${r['precio']:.2f}",
+            "Precio (US$)": f"{r['precio']:.2f}",
             col_var_nombre: f"{r['var_pct']:+.2f}%",
             "Tendencia": r["tendencia"],
-            "Riesgo/Beneficio": relacion_sel,
             "Señal": r["senal"],
             "Último dato": r["fecha_hora"],
+            "Riesgo/Beneficio": relacion_sel,
         }
         for r in resultados
     ])
 
-    st.dataframe(tabla, width="stretch", hide_index=True)
+    tabla_estilizada = tabla.style.map(colorear_variacion, subset=[col_var_nombre])
+    st.dataframe(tabla_estilizada, width="stretch", hide_index=True)
 
     st.markdown("---")
 
